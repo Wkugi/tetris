@@ -43,7 +43,7 @@ const KICKS_I={"01":E1,"32":E1,"10":F1,"23":F1,"12":G1,"03":G1,"21":H1,"30":H1};
 class Spiel{
   constructor(spalten=10,reihen=20,startlevel=1){
     Object.assign(this,{spalten,reihen,startlevel,hoehe:reihen+VERDECKT,beutel:[],gehalten:null,
-      haltenErlaubt:true,punkte:0,linien:0,level:startlevel,vorbei:false,volle:[],clearMs:0,nummer:0});
+      haltenErlaubt:true,punkte:0,linien:0,level:startlevel,vorbei:false,volle:[],clearMs:0,nummer:0,ereignisse:[]});
     this.feld=Array.from({length:this.hoehe},()=>Array(spalten).fill(null));
     this.naechste=[this.ziehen(),this.ziehen(),this.ziehen()];
     this.neuerStein();
@@ -60,7 +60,7 @@ class Spiel{
     if(!art){art=this.naechste.shift();this.naechste.push(this.ziehen());}
     this.art=art;this.drehung=0;this.x=Math.floor((this.spalten-FORMEN[art].length)/2);this.y=0;
     this.fallMs=this.lockMs=this.resets=0;this.nummer++;
-    if(this.kollision(this.x,this.y,0)){this.vorbei=true;return;}
+    if(this.kollision(this.x,this.y,0)){this.vorbei=true;this.ereignisse.push("vorbei");return;}
     for(let i=0;i<VERDECKT;i++)if(!this.kollision(this.x,this.y+1,0))this.y++;
     this.tiefste=this.y;
   }
@@ -75,7 +75,7 @@ class Spiel{
   bewegt(){if(this.resets<LOCK_RESETS){if(this.lockMs)this.resets++;this.lockMs=0;}}
   schieben(dx){
     if(!this.aktiv||this.kollision(this.x+dx,this.y,this.drehung))return false;
-    this.x+=dx;this.bewegt();return true;
+    this.x+=dx;this.bewegt();this.ereignisse.push("schieben");return true;
   }
   zurSpalte(sp){
     if(!this.aktiv)return;
@@ -89,7 +89,7 @@ class Spiel{
     const neu=(this.drehung+r+4)%4,t=this.art==="I"?KICKS_I:KICKS;
     for(const [kx,ky] of t[""+this.drehung+neu])
       if(!this.kollision(this.x+kx,this.y-ky,neu)){
-        this.x+=kx;this.y-=ky;this.drehung=neu;this.bewegt();return true;}
+        this.x+=kx;this.y-=ky;this.drehung=neu;this.bewegt();this.ereignisse.push("drehen");return true;}
     return false;
   }
   senken(){
@@ -98,11 +98,11 @@ class Spiel{
   }
   fallenlassen(){
     if(!this.aktiv)return;
-    const z=this.schattenY();this.punkte+=2*(z-this.y);this.y=z;this.ablegen();
+    const z=this.schattenY();this.punkte+=2*(z-this.y);this.y=z;this.ereignisse.push("fallen");this.ablegen();
   }
   halten(){
     if(!this.aktiv||!this.haltenErlaubt)return false;
-    const alt=this.gehalten;this.gehalten=this.art;this.neuerStein(alt);this.haltenErlaubt=false;return true;
+    const alt=this.gehalten;this.ereignisse.push("halten");this.gehalten=this.art;this.neuerStein(alt);this.haltenErlaubt=false;return true;
   }
   fallIntervall(){const n=Math.min(this.level,MAX_LEVEL)-1;return Math.max(1000*(0.8-n*0.007)**n,5);}
   fallen(){this.y++;if(this.y>this.tiefste){this.tiefste=this.y;this.resets=0;this.lockMs=0;}}
@@ -116,10 +116,10 @@ class Spiel{
   ablegen(){
     const z=this.zellen();
     for(const [x,y] of z)this.feld[y][x]=this.art;
-    this.haltenErlaubt=true;
+    this.haltenErlaubt=true;this.ereignisse.push("ablegen");
     this.volle=this.feld.map((r,i)=>r.every(Boolean)?i:-1).filter(i=>i>=0);
-    if(this.volle.length)this.clearMs=CLEAR_MS;
-    else if(z.every(([,y])=>y<VERDECKT))this.vorbei=true;
+    if(this.volle.length){this.clearMs=CLEAR_MS;this.ereignisse.push(this.volle.length===4?"vier":"reihe");}
+    else if(z.every(([,y])=>y<VERDECKT)){this.vorbei=true;this.ereignisse.push("vorbei");}
     else this.neuerStein();
   }
   reihenEntfernen(){
@@ -127,7 +127,9 @@ class Spiel{
     this.feld=this.feld.filter((_,i)=>!this.volle.includes(i));
     while(this.feld.length<this.hoehe)this.feld.unshift(Array(this.spalten).fill(null));
     this.volle=[];this.punkte+=PUNKTE[n]*this.level;this.linien+=n;
-    this.level=Math.max(this.level,Math.min(this.startlevel+Math.floor(this.linien/10),MAX_LEVEL));
+    const alt=this.level;
+    this.level=Math.max(alt,Math.min(this.startlevel+Math.floor(this.linien/10),MAX_LEVEL));
+    if(this.level>alt)this.ereignisse.push("level");
     this.neuerStein();
   }
 }
@@ -135,14 +137,14 @@ class Spiel{
 /* ===== Designs - gleiche Werte wie designs.py ===== */
 const UI='"Segoe UI",system-ui,-apple-system,Roboto,sans-serif';
 const DESIGNS={
-  Klassisch:{stil:"relief",bg:"#26324a",panel:"#1b2438",feld:"#0e1422",gitter:"#1a2236",rahmen:"#8fa0c0",
+  Klassisch:{stil:"relief",klang:"triangle",bg:"#26324a",panel:"#1b2438",feld:"#0e1422",gitter:"#1a2236",rahmen:"#8fa0c0",
     text:"#f2f5fb",leise:"#a9b6d0",akzent:"#ffc83d",knopf:"#3a4a6b",knopftext:"#f2f5fb",schrift:UI,dicke:700,
     farben:{I:"#22b8cf",O:"#f2c51d",T:"#a24bd1",S:"#3fae49",Z:"#dc3d3d",J:"#3566d6",L:"#ee8a1d"}},
-  Retro:{stil:"lcd",bg:"#aebb80",panel:"#c6d29a",feld:"#c6d29a",gitter:"#bdca90",rahmen:"#222d18",
+  Retro:{stil:"lcd",klang:"square",bg:"#aebb80",panel:"#c6d29a",feld:"#c6d29a",gitter:"#bdca90",rahmen:"#222d18",
     text:"#1c2613",leise:"#3f4c29",akzent:"#1c2613",knopf:"#8d9c60",knopftext:"#1c2613",
     schrift:'"Courier New",Courier,monospace',dicke:700,
     farben:{I:"#222d18",O:"#222d18",T:"#222d18",S:"#222d18",Z:"#222d18",J:"#222d18",L:"#222d18"}},
-  Neon:{stil:"neon",bg:"#0b0716",panel:"#140c26",feld:"#07040f",gitter:"#150d28",rahmen:"#ff2fa8",
+  Neon:{stil:"neon",klang:"sine",bg:"#0b0716",panel:"#140c26",feld:"#07040f",gitter:"#150d28",rahmen:"#ff2fa8",
     text:"#f3ecff",leise:"#ab9ccc",akzent:"#27f0ff",knopf:"#1f1238",knopftext:"#27f0ff",schrift:UI,dicke:400,
     farben:{I:"#27f0ff",O:"#fff04a",T:"#c65bff",S:"#4dff88",Z:"#ff4569",J:"#4c86ff",L:"#ff9a3c"}}};
 function mischen(a,b,t){
@@ -152,12 +154,54 @@ function mischen(a,b,t){
 
 /* ===== Einstellungen ===== */
 const FELDER=["8x16","10x20","12x24","14x28"],STARTLEVEL=[1,3,5,8,10,15];
-const e={design:"Klassisch",feld:"10x20",startlevel:1,schatten:true,schmal:false,rekorde:{}};
+const e={design:"Klassisch",feld:"10x20",startlevel:1,schatten:true,schmal:false,toene:"normal",rekorde:{}};
 try{Object.assign(e,JSON.parse(localStorage.getItem("tetris")||"{}"));}catch(_){}
 if(!DESIGNS[e.design])e.design="Klassisch";
 if(!FELDER.includes(e.feld))e.feld="10x20";
 if(!STARTLEVEL.includes(e.startlevel))e.startlevel=1;
+if(!["normal","leise","aus"].includes(e.toene))e.toene="normal";
 const speichern=()=>{try{localStorage.setItem("tetris",JSON.stringify(e));}catch(_){}};
+
+/* ===== Töne - gleiche Werte wie toene.py: Rang, [von Hz, bis Hz, Beginn, Dauer, Stärke] ===== */
+const TOENE={
+  schieben:[1,[[330,330,0,0.03,0.22]]],
+  drehen:[2,[[440,620,0,0.055,0.35]]],
+  halten:[2,[[620,620,0,0.05,0.35],[440,440,0.05,0.07,0.35]]],
+  ablegen:[3,[[220,130,0,0.09,0.55]]],
+  fallen:[4,[[520,110,0,0.13,0.6]]],
+  reihe:[5,[[523,523,0,0.09,0.5],[659,659,0.07,0.09,0.5],[784,784,0.14,0.18,0.5]]],
+  vier:[6,[[523,523,0,0.09,0.55],[659,659,0.08,0.09,0.55],[784,784,0.16,0.09,0.55],[1047,1047,0.24,0.12,0.55],[784,784,0.34,0.09,0.5],[1047,1047,0.42,0.3,0.55]]],
+  level:[7,[[440,880,0,0.16,0.5],[880,1320,0.16,0.24,0.5]]],
+  vorbei:[8,[[440,415,0,0.2,0.55],[349,330,0.2,0.2,0.55],[294,277,0.4,0.2,0.55],[220,147,0.6,0.5,0.6]]]};
+const LAUTSTAERKE={normal:1,leise:.35,aus:0},KLANG={triangle:1,square:.35,sine:1};
+let audio=null,tonRang=0,tonEnde=0,tonVorher="normal";
+/* Browser erlauben Ton erst nach einer Eingabe; iOS hält ihn nach Pausen wieder an */
+function tonFreigeben(){
+  if(e.toene==="aus")return;
+  try{
+    if(!audio){const A=window.AudioContext||window.webkitAudioContext;if(!A)return;audio=new A();}
+    if(audio.state!=="running")audio.resume().catch(()=>{});
+  }catch(_){}
+}
+for(const n of ["pointerdown","pointerup","touchend","keydown"])addEventListener(n,tonFreigeben,{capture:true,passive:true});
+function ton(name){
+  const laut=LAUTSTAERKE[e.toene];
+  if(!laut||!audio||audio.state!=="running")return;
+  const t=audio.currentTime+.005,[rang,liste]=TOENE[name],k=DESIGNS[e.design].klang;
+  if(t<tonEnde&&rang<tonRang)return;
+  tonRang=rang;tonEnde=t+Math.max(...liste.map(n=>n[2]+n[3]));
+  for(const [von,bis,beginn,dauer,staerke] of liste){
+    const o=audio.createOscillator(),v=audio.createGain(),a=t+beginn;
+    o.type=k;o.frequency.setValueAtTime(von,a);o.frequency.linearRampToValueAtTime(bis,a+dauer);
+    v.gain.setValueAtTime(0,a);v.gain.linearRampToValueAtTime(staerke*KLANG[k]*laut*.6,a+.004);
+    v.gain.linearRampToValueAtTime(0,a+dauer);
+    o.connect(v).connect(audio.destination);o.start(a);o.stop(a+dauer+.01);
+  }
+}
+function tonUmschalten(){
+  if(e.toene==="aus"){e.toene=tonVorher;tonFreigeben();}else{tonVorher=e.toene;e.toene="aus";}
+  speichern();schmutzig=true;
+}
 
 const HILFE=[["Ziel","Volle Reihen verschwinden"],null,
   ["Ziehen","schieben / sinken"],["Tippen","drehen"],["Schnell runter","fallen lassen"],
@@ -165,7 +209,7 @@ const HILFE=[["Ziel","Volle Reihen verschwinden"],null,
   ["Maus bewegen","Stein folgt dem Zeiger"],["Linksklick","drehen"],["Rechtsklick","fallen lassen"],
   ["Mausrad","runter sinken, rauf halten"],null,
   ["Pfeil links/rechts","schieben"],["Pfeil ab / auf","drehen / schneller sinken"],
-  ["Leertaste","fallen lassen"],["Y · C · P","linksdrehen · halten · Pause"]];
+  ["Leertaste","fallen lassen"],["Y · C · P","linksdrehen · halten · Pause"],["M","Töne an / aus"]];
 
 /* ===== Aufteilung des Bildschirms ===== */
 function layoutSchmal(w,h,spalten,reihen){
@@ -260,6 +304,9 @@ function schleife(t){
     if(wdh&&t>=wdh.t){aktion(wdh.n);wdh.t=t+45;}
     if(maus!==null)spiel.zurSpalte(Math.floor((maus-L.feld[0])/L.z));
     spiel.tick(dt);
+    if(spiel.ereignisse.length){   /* nur der wichtigste Ton zählt */
+      ton(spiel.ereignisse.reduce((a,b)=>TOENE[b][0]>TOENE[a][0]?b:a));spiel.ereignisse=[];
+    }
     if(spiel.vorbei){neuerRekord=rekordPruefen();wdh=geste=gedrueckt=null;modus="vorbei";sperre=t+600;}
     schmutzig=true;
   }
@@ -339,6 +386,7 @@ addEventListener("keydown",ev=>{
   if(ev.repeat||tasten.has(k))return;
   tasten.add(k);
   if(k==="p"||k==="escape"){if(modus==="hilfe")hilfeZu();else pause();}
+  else if(k==="m")tonUmschalten();
   else if(k==="enter"&&modus==="pause")weiter();
   else if(k==="enter"){if(modus!=="spiel"&&zeilen[0]&&performance.now()>sperre)zeilen[0].tun();}
   else if(TASTEN[k]&&modus==="spiel"){maus=null;starten(TASTEN[k],k);}
@@ -517,6 +565,7 @@ function zeichneLeisten(rand){
 function setzen(key,werte){
   e[key]=werte[(werte.indexOf(e[key])+1)%werte.length];speichern();
   if(modus==="start"&&(key==="feld"||key==="startlevel"))neuesSpiel(false);
+  if(key==="design"||key==="toene"){tonFreigeben();ton("reihe");}   /* Hörprobe */
   anpassen();
 }
 function hilfeZu(){modus=vorHilfe;schmutzig=true;}
@@ -530,6 +579,7 @@ function menue(){
       ["Feld: "+e.feld.replace("x"," × ")+neu,()=>setzen("feld",FELDER)],
       ["Startlevel: "+e.startlevel+neu,()=>setzen("startlevel",STARTLEVEL)],
       ["Schatten: "+(e.schatten?"an":"aus"),()=>setzen("schatten",[true,false])],
+      ["Töne: "+e.toene,()=>setzen("toene",["normal","leise","aus"])],
       ["Anleitung",()=>{vorHilfe=modus;modus="hilfe";schmutzig=true;}]];
     if(modus==="menue"){kopf="Menü";liste.unshift(["Weiter",weiter],["Neues Spiel",()=>neuesSpiel()]);}
     else if(modus==="vorbei"){
